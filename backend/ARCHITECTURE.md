@@ -157,10 +157,26 @@ The database file is created on first run; an older pre-moisture (v1) schema is 
 ```
 AgroWise_Project/
 ├── README.md                 Setup, run instructions, REST API reference, security notes
-├── .gitignore                Excludes backend/.venv, backend/.api_key, backend/agrowise.db
+├── .gitignore                Excludes backend/.venv, backend/.api_key, backend/agrowise.db, ios/android build state
+├── Dockerfile                 Production image: gunicorn serving server.py (see deploy/DEPLOY.md)
+├── docker-compose.yml         gunicorn + redis (shared rate-limit storage) + nginx + certbot stack
+├── .env.example                Template for docker-compose's required env vars (copy to .env, gitignored)
+├── package.json                Capacitor CLI/core devDependencies (native app wrapping only —
+│                               the running product itself needs none of this, see note below)
+├── capacitor.config.json       appId com.agrowise.field, webDir mobile-app
+├── ios/App/                    Generated Xcode project (deploy/NATIVE_WRAPPING.md)
+├── android/                    Generated Android Studio/Gradle project (deploy/NATIVE_WRAPPING.md)
 │
 ├── .github/workflows/
 │   └── ci.yml                 pytest + engine self-test + frontend syntax/duplicate-id checks
+│
+├── deploy/
+│   ├── DEPLOY.md               Step-by-step production deployment (domain → DNS → Docker → TLS)
+│   ├── nginx.conf               Reverse proxy + Let's Encrypt config referenced by docker-compose.yml
+│   ├── STORE_LISTING.md         App Store/Play Store listing copy + submission checklist
+│   ├── PRIVACY_POLICY.md        Draft privacy policy (must be hosted at a real URL before submission)
+│   ├── push-notifications.md    Web Push (buildable now) vs native FCM/APNs (needs store accounts) plan
+│   └── NATIVE_WRAPPING.md       Capacitor native-wrapping status + what's left before a submittable build
 │
 ├── backend/
 │   ├── server.py             Flask app: routes, auth, CORS, rate limiting, logging, static hosting
@@ -201,7 +217,7 @@ AgroWise_Project/
                                 JSON packet build, HTTPClient POST with X-API-Key
 ```
 
-**Design pattern to note:** the web dashboard and mobile app are each a *single self-contained HTML file* (markup + CSS + JS inline, no build tooling, no npm dependency tree) that talks to the backend purely over the documented REST API. This keeps the whole project runnable with just `pip install -r requirements.txt && python server.py` — no Node/webpack/bundler step anywhere in the stack.
+**Design pattern to note:** the web dashboard and mobile app are each a *single self-contained HTML file* (markup + CSS + JS inline, no build tooling, no npm dependency tree) that talks to the backend purely over the documented REST API. **The running product itself still needs nothing but `pip install -r requirements.txt && python server.py`** — no Node/webpack/bundler step in that path, unchanged. The `package.json`/`node_modules`/`ios/`/`android/` additions are an *optional, separate* layer purely for wrapping `mobile-app/` as a native app for store submission (`deploy/NATIVE_WRAPPING.md`) — they don't run, build, or get touched by the normal dev/deploy loop at all.
 
 ---
 

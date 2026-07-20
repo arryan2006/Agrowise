@@ -14,12 +14,16 @@ still displayed / exported.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from pathlib import Path
 from typing import Optional
 
-DB_PATH = Path(__file__).resolve().parent / "agrowise.db"
+# Defaults to a file next to this module (unchanged local-dev behavior).
+# Override for deployments where the data directory is a mounted volume
+# (e.g. Docker) rather than the backend/ source folder itself.
+DB_PATH = Path(os.environ.get("AGROWISE_DB_PATH") or (Path(__file__).resolve().parent / "agrowise.db"))
 _lock = threading.Lock()
 
 _SCHEMA = """
@@ -70,6 +74,7 @@ def _existing_columns(conn: sqlite3.Connection, table: str) -> set[str]:
 
 
 def init_db() -> None:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock, _connect() as conn:
         conn.executescript(_SCHEMA)
         # forward-migrate v1 databases

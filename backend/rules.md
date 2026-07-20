@@ -48,7 +48,7 @@ Guardrails for anyone (human or AI) working on this codebase. Companion to [PRD.
 - If you touch anything covered by `design.md` (colors, fonts, shadows, card style) and it's still marked **LOCKED**, stop and get explicit confirmation before changing it — see the design-lock rule below.
 
 **Avoid**
-- Don't introduce a JS framework (React/Vue/etc.) or a package.json/build pipeline for either frontend. That's a deliberate simplicity tradeoff (ARCHITECTURE §8), not an oversight.
+- Don't introduce a JS framework (React/Vue/etc.) or a build pipeline for either frontend's actual source. That's a deliberate simplicity tradeoff (ARCHITECTURE §8), not an oversight. The root `package.json`/`node_modules`/`ios/`/`android/` that now exist are an intentional, narrow exception — they're purely Capacitor's native-wrapping layer (`deploy/NATIVE_WRAPPING.md`), never touch `mobile-app/index.html`'s actual source, and the app still runs with zero Node tooling via `python server.py`. Don't let that exception creep into "well there's already a package.json, let's add a bundler" for the frontends themselves.
 - Don't add per-element event listeners for hover/tilt/press effects — the existing delegated `pointermove`/`pointerdown` listeners on `document` already cover dynamically-created elements by class selector; per-element listeners would need manual re-wiring after every re-render and are redundant.
 - Don't attach real click/tilt behavior to elements that aren't meant to feel interactive (e.g. plain informational text) just because they share a class with interactive cards — check what a class is actually used for before reusing it.
 - **The visual design is locked (`design.md` § "Status: LOCKED").** The color palette, typography (Inter, both apps), shadow/elevation scale, and card/chip style were matched to an explicit reference design the project owner provided and finalized on request. Don't restyle, retheme, "modernize," or drift these values in response to a vague ask ("make it nicer," "clean up the UI") — that requires an explicit new instruction to change the *locked design itself*, not just a feature request that happens to touch a styled component. Ordinary feature work (new pages, new buttons, new data) should keep reusing the locked tokens (§ above), not reinterpret them. Brand text ("AgroWise") is part of this too, now unified across both apps (`design.md` §9) — a request to rename it is a small, explicit, easy-to-apply change, but still confirm scope first if it's ambiguous whether it should also touch `README.md`/`PRD.md`/`manifest.json`.
@@ -85,4 +85,18 @@ Guardrails for anyone (human or AI) working on this codebase. Companion to [PRD.
 ## 6. Known environment quirks (don't "fix" these by breaking things)
 
 - macOS often has port 5000 occupied by AirPlay Receiver/ControlCenter. This is a local environment issue, not a bug in `server.py` — don't hardcode a different default port to work around one machine's config; document the AirPlay toggle instead (already in README/troubleshooting).
-- `flask-limiter`'s in-memory storage backend is fine for this single-process dev server. Don't add Redis/Memcached as a rate-limit backend unless the deployment model actually changes to multi-process/multi-worker.
+- `flask-limiter`'s in-memory storage backend (the default, `AGROWISE_RATELIMIT_STORAGE` unset) is fine for local dev's single process. This is now configurable, not fixed — see § 7 for when to actually switch it.
+
+---
+
+## 7. Deployment / production (`deploy/`)
+
+**Do**
+- Keep `AGROWISE_RATELIMIT_STORAGE=redis://...` set whenever gunicorn runs with more than one worker (`docker-compose.yml` already wires this). Each worker holds its own in-memory counter otherwise, so a client bouncing between workers gets a multiple of the intended rate limit — this silently weakens the 5/min DELETE protection specifically, which is the one that matters most.
+- Keep `AGROWISE_BEHIND_PROXY=1` (→ `ProxyFix`) set whenever the app actually sits behind nginx/any reverse proxy. Without it every request appears to originate from the proxy's own IP, and per-client rate limiting stops working — this isn't optional or cosmetic.
+- Keep `.env` (real secrets) out of git — `.env.example` is the committed template; `.gitignore` already excludes `.env` itself.
+- Treat the required-variable guard in `docker-compose.yml` (`${AGROWISE_API_KEY:?...}`) as intentional — it's there so the stack refuses to start with no auth configured, not a bug to relax.
+
+**Avoid**
+- Don't let the native-wrapping layer (`ios/`, `android/`, `package.json`) become a second place product logic lives. It exists solely to package `mobile-app/index.html` for app stores (`deploy/NATIVE_WRAPPING.md`) — any real feature work still happens in `mobile-app/index.html` and reaches the native shells via `npx cap sync`, never by editing generated native files directly (the cleartext-traffic config in `AndroidManifest.xml`/`Info.plist` is the one deliberate exception, since Capacitor doesn't regenerate those from `capacitor.config.json` on sync).
+- Don't assume this session's Docker-build/Xcode-build verification generalizes to "verified working end-to-end" — the sandbox here couldn't reach GitHub (blocked Swift Package Manager resolution) or install Python packages inside a running container (network-namespaced), so `docker build` and a full Xcode compile were not actually completed here, only validated up to those specific external-network walls. Don't claim more than that was tested.

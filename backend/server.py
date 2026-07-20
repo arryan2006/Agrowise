@@ -92,7 +92,22 @@ if ALLOWED_ORIGINS:
     CORS(app, resources={r"/api/*": {"origins": ALLOWED_ORIGINS}})
 db.init_db()
 
-limiter = Limiter(key_func=get_remote_address, app=app, default_limits=["120 per minute"])
+# Set only when actually deployed behind a reverse proxy (see deploy/DEPLOY.md).
+# Without this, every request behind nginx would appear to come from nginx's
+# own IP, silently defeating per-client rate limiting.
+if os.environ.get("AGROWISE_BEHIND_PROXY"):
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
+
+# "memory://" (default) matches prior behavior for local/single-process dev.
+# Set AGROWISE_RATELIMIT_STORAGE=redis://<host>:6379 for multi-worker
+# deployments (see docker-compose.yml) — an in-memory store isn't shared
+# across gunicorn workers, so each worker would enforce its own separate
+# quota, effectively multiplying the real limit by the worker count.
+limiter = Limiter(
+    key_func=get_remote_address, app=app, default_limits=["120 per minute"],
+    storage_uri=os.environ.get("AGROWISE_RATELIMIT_STORAGE", "memory://"),
+)
 
 
 @app.before_request
