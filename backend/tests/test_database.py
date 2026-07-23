@@ -48,6 +48,42 @@ def test_clear_all_empties_both_tables(app_module):
     assert db.get_latest() is None
 
 
+def test_get_latest_scoped_to_device_id(app_module):
+    import database as db
+    reading_a, _ = _make_reading(source="A")
+    reading_a["device_id"] = "A"
+    db.insert_reading(reading_a)
+    reading_b, _ = _make_reading(source="B")
+    reading_b["device_id"] = "B"
+    db.insert_reading(reading_b)
+
+    assert db.get_latest(device_id="A")["device_id"] == "A"
+    assert db.get_latest(device_id="B")["device_id"] == "B"
+    assert db.get_latest()["device_id"] == "B"  # most recent overall, unscoped
+
+
+def test_get_readings_filtered_by_device_id(app_module):
+    import database as db
+    for dev in ("A", "B", "A"):
+        reading, _ = _make_reading(source=dev)
+        reading["device_id"] = dev
+        db.insert_reading(reading)
+
+    rows = db.get_readings(limit=10, device_id="A")
+    assert len(rows) == 2
+    assert all(r["device_id"] == "A" for r in rows)
+
+
+def test_get_distinct_devices(app_module):
+    import database as db
+    for dev in ("A", "B", "A"):
+        reading, _ = _make_reading(source=dev)
+        reading["device_id"] = dev
+        db.insert_reading(reading)
+
+    assert db.get_distinct_devices() == ["A", "B"]
+
+
 def test_get_summary_counts_classifications(app_module):
     import database as db
     fertile_reading = engine.analyze(

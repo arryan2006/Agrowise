@@ -124,6 +124,58 @@ def test_csv_export(client, auth_headers):
     assert b"N_raw" in r.data  # header row present
 
 
+# ---------------------------------------------------------------- device_id
+def test_device_id_defaults_to_source_when_omitted(client, auth_headers):
+    r = client.post("/api/readings", json=VALID_PACKET, headers=auth_headers)
+    assert r.get_json()["reading"]["device_id"] == "TEST"  # VALID_PACKET's source
+
+
+def test_device_id_explicit_value_is_kept(client, auth_headers):
+    packet = {**VALID_PACKET, "device_id": "ESP32-Field2"}
+    r = client.post("/api/readings", json=packet, headers=auth_headers)
+    assert r.get_json()["reading"]["device_id"] == "ESP32-Field2"
+
+
+def test_devices_endpoint_lists_distinct_ids(client, auth_headers):
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "A"}, headers=auth_headers)
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "B"}, headers=auth_headers)
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "A"}, headers=auth_headers)
+    r = client.get("/api/devices", headers=auth_headers)
+    assert r.status_code == 200
+    assert sorted(r.get_json()["devices"]) == ["A", "B"]
+
+
+def test_readings_filtered_by_device_id(client, auth_headers):
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "A"}, headers=auth_headers)
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "B"}, headers=auth_headers)
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "A"}, headers=auth_headers)
+    r = client.get("/api/readings?device_id=A", headers=auth_headers)
+    readings = r.get_json()["readings"]
+    assert len(readings) == 2
+    assert all(x["device_id"] == "A" for x in readings)
+
+
+def test_latest_reading_filtered_by_device_id(client, auth_headers):
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "A", "n": 50}, headers=auth_headers)
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "B", "n": 200}, headers=auth_headers)
+    r = client.get("/api/readings/latest?device_id=A", headers=auth_headers)
+    reading = r.get_json()["reading"]
+    assert reading["device_id"] == "A"
+
+
+def test_ema_filter_is_scoped_per_device_not_blended_across_devices(client, auth_headers):
+    """The EMA noise filter blends a new reading with "the previous reading" —
+    that must be the same device's previous reading. Post very different N
+    values from two devices interleaved; each device's second reading should
+    filter against its OWN first reading, not the other device's."""
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "A", "n": 100}, headers=auth_headers)
+    client.post("/api/readings", json={**VALID_PACKET, "device_id": "B", "n": 300}, headers=auth_headers)
+    rA = client.post("/api/readings", json={**VALID_PACKET, "device_id": "A", "n": 100}, headers=auth_headers)
+    # If correctly scoped, device A's filtered N stays near 100 (both its own
+    # readings are 100) regardless of device B's very different 300 in between.
+    assert abs(rA.get_json()["reading"]["f"]["n"] - 100) < 5
+
+
 # ---------------------------------------------------------------- delete + rate limit
 def test_delete_wipes_data_then_rate_limits_after_five_per_minute(client, auth_headers):
     """Single test covering both behaviors of DELETE /api/readings so the

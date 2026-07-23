@@ -70,6 +70,16 @@ def test_full_pipeline_end_to_end():
     assert result["reading"]["moisture_status"] == "OPTIMAL"
 
 
+def test_analyze_device_id_defaults_and_passthrough():
+    default_result = engine.analyze({"n": 120, "p": 30, "k": 180, "m": 30, "ph": 6.8, "t": 26})
+    assert default_result["reading"]["device_id"] == "default"
+
+    tagged_result = engine.analyze(
+        {"n": 120, "p": 30, "k": 180, "m": 30, "ph": 6.8, "t": 26}, device_id="ESP32-Field2"
+    )
+    assert tagged_result["reading"]["device_id"] == "ESP32-Field2"
+
+
 def test_full_pipeline_rejects_invalid_input():
     result = engine.analyze({"n": "bad", "p": 30, "k": 180, "m": 30, "ph": 6.8, "t": 26})
     assert result["ok"] is False

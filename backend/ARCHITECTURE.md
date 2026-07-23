@@ -140,8 +140,11 @@ n, p, k, m, ph, t,                                -- EMA-filtered
 sub_n, sub_p, sub_k, sub_m, sub_ph, sub_t,        -- per-param 0-100 sub-scores
 score, cls,                                       -- overall score + FERTILE/MODERATE/BARREN
 m_status,                                         -- LOW/OPTIMAL/HIGH
-source                                            -- ESP32/SIM/MANUAL/MOBILE
+source,                                           -- ESP32/SIM/MANUAL/MOBILE
+device_id                                         -- distinguishes multiple physical devices; defaults to `source`
 ```
+
+`device_id` scopes more than display: `database.get_latest()`, the EMA noise filter, and BARREN-transition alert detection all key off "the previous reading" for a device, so with multiple physical units posting concurrently, "previous" must mean that same device's previous reading — not whichever device happened to post most recently overall. `database.get_distinct_devices()` backs the `/api/devices` endpoint used to populate device filters/selectors in the frontends.
 
 **`alerts`** — one row per generated alert
 ```

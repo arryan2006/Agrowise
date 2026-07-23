@@ -99,7 +99,7 @@ http://<your-pc-ip>:5000/mobile/
 
 Go to **Setup**, confirm the server URL, paste the **API key**, tap **Save & connect**. To install it like a native app: Chrome menu → **Add to Home screen**.
 
-**5. Real hardware** — open `firmware/AgroWise_ESP32.ino` in Arduino IDE, set your WiFi credentials, `SERVER_URL` to `http://<your-pc-ip>:5000/api/readings`, and `API_KEY` to the key `server.py` printed on startup, then flash. Ships with `SIMULATE_SENSORS true` so you can test the full chain before wiring sensors; set it to `false` once the NPK (RS485), pH (ADC) and DS18B20 probes are connected.
+**5. Real hardware** — open `firmware/AgroWise_ESP32.ino` in Arduino IDE, set your WiFi credentials, `SERVER_URL` to `http://<your-pc-ip>:5000/api/readings`, and `API_KEY` to the key `server.py` printed on startup, then flash. Ships with `SIMULATE_SENSORS true` so you can test the full chain before wiring sensors; set it to `false` once the NPK (RS485), pH (ADC) and DS18B20 probes are connected. Running more than one physical ESP32 against the same backend (e.g. separate fields)? Give each unit a distinct `DEVICE_ID` in the firmware's config block — see [Multiple devices](#multiple-devices) below.
 
 ---
 
@@ -112,12 +112,13 @@ Base URL: `http://<server>:5000`
 | Method | Endpoint              | Description                                        | Rate limit |
 |--------|-----------------------|----------------------------------------------------|------------|
 | GET    | `/api/health`         | Server + database status                           | 120/min    |
-| POST   | `/api/readings`       | Ingest `{n,p,k,ph,temp,source}` → full analysis    | 40/min     |
-| GET    | `/api/readings?limit=200` | Reading history (oldest → newest)              | 120/min    |
-| GET    | `/api/readings/latest`| Latest reading + recommendations                   | 120/min    |
+| POST   | `/api/readings`       | Ingest `{n,p,k,ph,temp,source,device_id}` → full analysis | 40/min |
+| GET    | `/api/readings?limit=200&device_id=` | Reading history (oldest → newest), optionally scoped to one device | 120/min |
+| GET    | `/api/readings/latest?device_id=`| Latest reading + recommendations, optionally scoped to one device | 120/min |
+| GET    | `/api/devices`        | Every distinct `device_id` seen so far             | 120/min    |
 | GET    | `/api/alerts?limit=30`| Recent alerts (newest first)                       | 120/min    |
 | GET    | `/api/summary`        | Totals, average score, class counts                | 120/min    |
-| GET    | `/api/export/csv`     | Download the whole dataset as CSV                  | 120/min    |
+| GET    | `/api/export/csv`     | Download the whole dataset as CSV (includes `device_id` column) | 120/min |
 | DELETE | `/api/readings`       | Wipe all stored data                               | 5/min      |
 
 Example ingest:
@@ -126,8 +127,17 @@ Example ingest:
 curl -X POST http://localhost:5000/api/readings \
      -H "Content-Type: application/json" \
      -H "X-API-Key: <the-key-server.py-printed>" \
-     -d '{"n":85,"p":24,"k":150,"m":28,"ph":6.5,"temp":27,"source":"ESP32"}'
+     -d '{"n":85,"p":24,"k":150,"m":28,"ph":6.5,"temp":27,"source":"ESP32","device_id":"ESP32-Field2"}'
 ```
+
+### Multiple devices
+
+`device_id` distinguishes readings from separate physical ESP32 units posting to the same backend (e.g. one per field). It's optional and fully backward-compatible: if omitted, it defaults to the packet's `source` value, so a single-device setup needs zero configuration changes.
+
+- **Firmware**: set `DEVICE_ID` in `firmware/AgroWise_ESP32.ino`'s config block (default `"ESP32-01"`).
+- **Simulator**: pass `--device-id SIM-Field2` to `simulator.py` (defaults to just `"SIM"` if omitted).
+- **Why it matters beyond display**: the EMA noise filter and BARREN-transition alert logic both key off "the previous reading" — scoping by `device_id` keeps each device's history independent instead of blending readings from different physical units together.
+- **Viewing per-device data**: the web dashboard's History page has a device filter dropdown (populated from `GET /api/devices`); the mobile app shows the originating device in its status line.
 
 ---
 

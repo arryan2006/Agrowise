@@ -484,7 +484,7 @@ try {
 
     <div class="device">
       <div class="device-title">DEVICE STATUS</div>
-      <div class="device-row"><span>Device ID</span><b>ESP32-AW-001</b></div>
+      <div class="device-row"><span>Device ID</span><b id="devId">—</b></div>
       <div class="device-row"><span>Connection</span><b id="devConn"><span class="dot"></span>WiFi</b></div>
       <div class="device-row"><span>Status</span><b id="devStatus"><span class="dot"></span>Online</b></div>
       <div class="device-row"><span>Last update</span><b id="devLast">—</b></div>
@@ -729,12 +729,16 @@ try {
     <div class="page" data-page="history">
       <div class="card">
         <div class="card-title">All Readings</div>
+        <div class="field" style="max-width:260px;margin-bottom:16px">
+          <label for="deviceFilter">Device</label>
+          <select id="deviceFilter"><option value="">All devices</option></select>
+        </div>
         <div class="table-wrap" style="max-height:70vh">
           <table class="readings">
             <thead>
-              <tr><th scope="col">Time</th><th scope="col">Source</th><th scope="col">N</th><th scope="col">P</th><th scope="col">K</th><th scope="col">M %</th><th scope="col">pH</th><th scope="col">Temp</th><th scope="col">Score</th><th scope="col">Class</th></tr>
+              <tr><th scope="col">Time</th><th scope="col">Device</th><th scope="col">Source</th><th scope="col">N</th><th scope="col">P</th><th scope="col">K</th><th scope="col">M %</th><th scope="col">pH</th><th scope="col">Temp</th><th scope="col">Score</th><th scope="col">Class</th></tr>
             </thead>
-            <tbody id="tblFull"><tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px">No data yet.</td></tr></tbody>
+            <tbody id="tblFull"><tr><td colspan="11" style="text-align:center;color:var(--muted);padding:24px">No data yet.</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -1030,10 +1034,14 @@ const API = {
     if (!r.ok || !j.ok) throw new Error(j.error || 'HTTP '+r.status);
     return j;
   },
-  async history(limit=100){ return (await (await fetch(this.url('/api/readings?limit='+limit), {cache:'no-store', headers:this.headers()})).json()).readings || []; },
+  async history(limit=100, deviceId=''){
+    const q = deviceId ? '&device_id='+encodeURIComponent(deviceId) : '';
+    return (await (await fetch(this.url('/api/readings?limit='+limit+q), {cache:'no-store', headers:this.headers()})).json()).readings || [];
+  },
   async latest(){ return (await (await fetch(this.url('/api/readings/latest'), {cache:'no-store', headers:this.headers()})).json()).reading || null; },
   async alerts(limit=30){ return (await (await fetch(this.url('/api/alerts?limit='+limit), {cache:'no-store', headers:this.headers()})).json()).alerts || []; },
   async summary(){ return await (await fetch(this.url('/api/summary'), {cache:'no-store', headers:this.headers()})).json(); },
+  async devices(){ return (await (await fetch(this.url('/api/devices'), {cache:'no-store', headers:this.headers()})).json()).devices || []; },
   async clear(){ await fetch(this.url('/api/readings'), { method:'DELETE', headers:this.headers() }); }
 };
 
@@ -1184,7 +1192,7 @@ async function submitReading(raw, source){
   const { subs, score } = computeScore(f);
   const prev = state.readings[state.readings.length-1];
   const cls = classify(score, subs);
-  const reading = { ts:Date.now(), raw:v.val, f, subs, score, cls, moisture_status:moistureStatus(f.m), source };
+  const reading = { ts:Date.now(), raw:v.val, f, subs, score, cls, moisture_status:moistureStatus(f.m), source, device_id:'local' };
   buildAlerts(f, subs, cls, prev?prev.cls:null);
   integrate(reading);
   persist();
@@ -1436,6 +1444,7 @@ function renderTopTime(){
   $('topTime').textContent = now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', second:'2-digit'});
   const latest = state.readings[state.readings.length-1];
   $('devLast').textContent = latest ? timeStr(latest.ts) : '—';
+  $('devId').textContent = latest ? (latest.device_id || 'default') : '—';
 }
 
 function renderAll(){
@@ -1466,12 +1475,15 @@ function renderLive(r){
 function renderHistoryFull(){
   const tb = $('tblFull');
   if (!tb) return;
-  const rows = state.readings.slice(-150).reverse();
-  if (!rows.length){ tb.innerHTML = '<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px">No data yet.</td></tr>'; return; }
+  const filterVal = $('deviceFilter') ? $('deviceFilter').value : '';
+  let rows = state.readings.slice(-150).reverse();
+  if (filterVal) rows = rows.filter(r => (r.device_id||'default') === filterVal);
+  if (!rows.length){ tb.innerHTML = '<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:24px">No data yet.</td></tr>'; return; }
   tb.innerHTML = '';
   for (const r of rows){
     const tr = document.createElement('tr');
     tr.innerHTML = `<td style="color:var(--muted)">${timeStr(r.ts)}</td>
+      <td>${r.device_id||'—'}</td>
       <td>${r.source||'—'}</td>
       <td class="col-n">${fmt(r.f.n,0)}</td>
       <td class="col-p">${fmt(r.f.p,0)}</td>
@@ -1483,6 +1495,15 @@ function renderHistoryFull(){
       <td>${r.cls}</td>`;
     tb.appendChild(tr);
   }
+}
+
+function renderDeviceFilterOptions(devices){
+  const sel = $('deviceFilter');
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = '<option value="">All devices</option>' +
+    devices.map(d => `<option value="${d}">${d}</option>`).join('');
+  if (devices.includes(current)) sel.value = current;
 }
 
 function renderAlertsFull(){
@@ -1660,6 +1681,7 @@ function go(page){
     if (active) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current');
   });
   if (page === 'reports') loadSummary();
+  if (page === 'history' && API.online) API.devices().then(renderDeviceFilterOptions).catch(()=>{});
 }
 document.querySelectorAll('.nav-item').forEach(b=>b.addEventListener('click',()=>go(b.dataset.page)));
 
@@ -1673,6 +1695,7 @@ function applyTheme(theme){
   try { localStorage.setItem('agrowise-theme', theme); } catch(e){}
 }
 $('themeSelect').addEventListener('change', e=>applyTheme(e.target.value));
+$('deviceFilter').addEventListener('change', renderHistoryFull);
 
 /* ---------- onboarding (first-run) ---------- */
 const ONBOARD_KEY = 'agrowise-onboarded';

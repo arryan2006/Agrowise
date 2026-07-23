@@ -14,18 +14,22 @@ Then open:
 
 The ESP32 firmware POSTs sensor packets to:
     POST http://<your-pc-ip>:5000/api/readings
-    body: {"n": 85, "p": 24, "k": 150, "m": 28, "ph": 6.5, "temp": 27}
+    body: {"n": 85, "p": 24, "k": 150, "m": 28, "ph": 6.5, "temp": 27,
+           "device_id": "ESP32-01"}   # optional — defaults to "source" if omitted
 
 API reference
 -------------
-GET    /api/health              server + database status
-POST   /api/readings            ingest a raw packet -> full analysis
-GET    /api/readings?limit=200  reading history (oldest -> newest)
-GET    /api/readings/latest     latest reading + recommendations
-GET    /api/alerts?limit=30     recent alerts (newest first)
-GET    /api/summary             totals, average score, class + moisture counts
-GET    /api/export/csv          download the entire dataset as CSV
-DELETE /api/readings            wipe all stored data
+GET    /api/health                        server + database status
+POST   /api/readings                      ingest a raw packet -> full analysis
+GET    /api/readings?limit=200            reading history (oldest -> newest)
+GET    /api/readings?device_id=ESP32-01   ...scoped to one device
+GET    /api/readings/latest               latest reading + recommendations
+GET    /api/readings/latest?device_id=... ...scoped to one device
+GET    /api/devices                       every device_id seen so far
+GET    /api/alerts?limit=30               recent alerts (newest first)
+GET    /api/summary                       totals, average score, class + moisture counts
+GET    /api/export/csv                    download the entire dataset as CSV
+DELETE /api/readings                      wipe all stored data
 """
 
 from __future__ import annotations
@@ -205,13 +209,18 @@ def ingest_reading():
         "t":  payload.get("temp", payload.get("t")),
     }
     source = str(payload.get("source", "ESP32"))[:16].upper()
+    # Defaults to the source label (e.g. "ESP32") when not given, so a
+    # single-device setup needs no configuration — multi-device setups set
+    # a real device_id (e.g. "ESP32-Field2") to keep their data distinct.
+    device_id = str(payload.get("device_id", source))[:32]
 
-    prev = db.get_latest()
+    prev = db.get_latest(device_id=device_id)
     result = engine.analyze(
         raw,
         prev_filtered=prev["f"] if prev else None,
         prev_cls=prev["cls"] if prev else None,
         source=source,
+        device_id=device_id,
     )
     if not result["ok"]:
         return jsonify({"ok": False, "error": result["error"]}), 400
@@ -231,16 +240,25 @@ def ingest_reading():
 @app.get("/api/readings")
 def list_readings():
     limit = max(1, min(1000, request.args.get("limit", default=200, type=int)))
-    return jsonify({"ok": True, "readings": db.get_readings(limit)})
+    device_id = request.args.get("device_id")
+    return jsonify({"ok": True, "readings": db.get_readings(limit, device_id=device_id)})
 
 
 @app.get("/api/readings/latest")
 def latest_reading():
-    reading = db.get_latest()
+    device_id = request.args.get("device_id")
+    reading = db.get_latest(device_id=device_id)
     if not reading:
         return jsonify({"ok": True, "reading": None, "recommendations": []})
     recos = engine.recommend(reading["f"], reading["subs"], reading["cls"])
     return jsonify({"ok": True, "reading": reading, "recommendations": recos})
+
+
+@app.get("/api/devices")
+def list_devices():
+    """Every device_id seen so far, for populating a device filter/selector
+    in either frontend."""
+    return jsonify({"ok": True, "devices": db.get_distinct_devices()})
 
 
 @app.get("/api/alerts")
@@ -269,7 +287,7 @@ def export_csv():
         "id", "timestamp_iso",
         "N_raw", "P_raw", "K_raw", "moisture_raw", "pH_raw", "temp_raw",
         "N", "P", "K", "moisture_pct", "pH", "temp",
-        "score", "classification", "moisture_status", "source",
+        "score", "classification", "moisture_status", "source", "device_id",
     ])
     for row in db.all_rows_for_export():
         writer.writerow([
@@ -277,7 +295,7 @@ def export_csv():
             datetime.fromtimestamp(row["ts"] / 1000).isoformat(sep=" ", timespec="seconds"),
             row["n_raw"], row["p_raw"], row["k_raw"], row["m_raw"], row["ph_raw"], row["t_raw"],
             row["n"], row["p"], row["k"], row["m"], row["ph"], row["t"],
-            row["score"], row["cls"], row["m_status"] or "", row["source"],
+            row["score"], row["cls"], row["m_status"] or "", row["source"], row["device_id"] or "",
         ])
     return Response(
         buffer.getvalue(),

@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS readings (
     score    INTEGER NOT NULL,
     cls      TEXT NOT NULL,                 -- FERTILE / MODERATE / BARREN
     m_status TEXT,                          -- LOW / OPTIMAL / HIGH
-    source   TEXT DEFAULT 'unknown'         -- ESP32 / SIM / MANUAL / MOBILE
+    source   TEXT DEFAULT 'unknown',        -- ESP32 / SIM / MANUAL / MOBILE
+    device_id TEXT DEFAULT 'default'        -- distinguishes multiple physical devices
 );
 CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings (ts);
 
@@ -62,6 +63,11 @@ _V2_COLUMNS = [
     ("m_status", "TEXT"),
 ]
 
+# Columns added in v3 — forward-migration for pre-device-id DBs
+_V3_COLUMNS = [
+    ("device_id", "TEXT DEFAULT 'default'"),
+]
+
 
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -77,9 +83,13 @@ def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with _lock, _connect() as conn:
         conn.executescript(_SCHEMA)
-        # forward-migrate v1 databases
+        # forward-migrate older databases
         cols = _existing_columns(conn, "readings")
         for name, dtype in _V2_COLUMNS:
+            if name not in cols:
+                conn.execute(f"ALTER TABLE readings ADD COLUMN {name} {dtype}")
+        cols = _existing_columns(conn, "readings")
+        for name, dtype in _V3_COLUMNS:
             if name not in cols:
                 conn.execute(f"ALTER TABLE readings ADD COLUMN {name} {dtype}")
 
@@ -101,6 +111,7 @@ def _row_to_reading(row: sqlite3.Row) -> dict:
         "cls": row["cls"],
         "moisture_status": row["m_status"],
         "source": row["source"],
+        "device_id": row["device_id"],
     }
 
 
@@ -115,15 +126,16 @@ def insert_reading(reading: dict) -> int:
                (ts, n_raw, p_raw, k_raw, m_raw, ph_raw, t_raw,
                 n, p, k, m, ph, t,
                 sub_n, sub_p, sub_k, sub_m, sub_ph, sub_t,
-                score, cls, m_status, source)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                score, cls, m_status, source, device_id)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (reading["ts"],
              raw["n"], raw["p"], raw["k"], raw["m"], raw["ph"], raw["t"],
              f["n"], f["p"], f["k"], f["m"], f["ph"], f["t"],
              subs["n"], subs["p"], subs["k"], subs["m"], subs["ph"], subs["t"],
              reading["score"], reading["cls"],
              reading.get("moisture_status"),
-             reading.get("source", "unknown")),
+             reading.get("source", "unknown"),
+             reading.get("device_id", "default")),
         )
         return cur.lastrowid
 
@@ -147,20 +159,48 @@ def clear_all() -> None:
 # ------------------------------------------------------------------
 # Reads
 # ------------------------------------------------------------------
-def get_readings(limit: int = 200) -> list[dict]:
-    """Most recent `limit` readings in chronological (oldest-first) order."""
+def get_readings(limit: int = 200, device_id: Optional[str] = None) -> list[dict]:
+    """Most recent `limit` readings in chronological (oldest-first) order,
+    optionally scoped to a single device_id."""
     with _lock, _connect() as conn:
-        rows = conn.execute(
-            "SELECT * FROM readings ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
+        if device_id:
+            rows = conn.execute(
+                "SELECT * FROM readings WHERE device_id = ? ORDER BY id DESC LIMIT ?",
+                (device_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM readings ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
     return [_row_to_reading(r) for r in reversed(rows)]
 
 
-def get_latest() -> Optional[dict]:
+def get_distinct_devices() -> list[str]:
+    """Every device_id that has ever posted a reading, for populating a
+    device filter/selector in the UI."""
     with _lock, _connect() as conn:
-        row = conn.execute(
-            "SELECT * FROM readings ORDER BY id DESC LIMIT 1"
-        ).fetchone()
+        rows = conn.execute(
+            "SELECT DISTINCT device_id FROM readings WHERE device_id IS NOT NULL ORDER BY device_id"
+        ).fetchall()
+    return [r["device_id"] for r in rows]
+
+
+def get_latest(device_id: Optional[str] = None) -> Optional[dict]:
+    """Most recent reading, optionally scoped to one device_id. Scoping
+    matters beyond just display: the EMA noise filter and BARREN-transition
+    alerts both key off "the previous reading" — with multiple physical
+    devices posting concurrently, that must be the same device's previous
+    reading, not whichever device happened to post most recently overall."""
+    with _lock, _connect() as conn:
+        if device_id:
+            row = conn.execute(
+                "SELECT * FROM readings WHERE device_id = ? ORDER BY id DESC LIMIT 1",
+                (device_id,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT * FROM readings ORDER BY id DESC LIMIT 1"
+            ).fetchone()
     return _row_to_reading(row) if row else None
 
 

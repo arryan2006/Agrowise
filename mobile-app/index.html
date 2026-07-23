@@ -506,7 +506,7 @@ function renderHome(latest, recos){
   const cls = $('gCls');
   cls.textContent = latest.cls;
   cls.className = 'cls' + (latest.cls==='MODERATE'?' moderate':latest.cls==='BARREN'?' barren':'');
-  $('gUpd').textContent = 'updated ' + timeStr(latest.ts) + ' · via ' + (latest.source||'—');
+  $('gUpd').textContent = 'updated ' + timeStr(latest.ts) + ' · via ' + (latest.source||'—') + ' · ' + (latest.device_id||'default');
 
   const tiles = { n:['tN','cN',' mg/kg'], p:['tP','cP',' mg/kg'], k:['tK','cK',' mg/kg'], m:['tM','cM',' %'], ph:['tPH','cPH',''], t:['tT','cT',' °C'] };
   for (const k of KEYS){

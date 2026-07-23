@@ -63,8 +63,11 @@ def make_packet(scenario: str, drift_state: dict) -> dict:
     }
 
 
-def post_packet(server: str, packet: dict, api_key: str) -> tuple[int, dict]:
-    body = json.dumps({**packet, "source": "SIM"}).encode()
+def post_packet(server: str, packet: dict, api_key: str, device_id: str = "") -> tuple[int, dict]:
+    body_dict = {**packet, "source": "SIM"}
+    if device_id:
+        body_dict["device_id"] = device_id
+    body = json.dumps(body_dict).encode()
     req = urllib.request.Request(
         server.rstrip("/") + "/api/readings",
         data=body,
@@ -89,6 +92,9 @@ def main() -> None:
     parser.add_argument("--api-key", default=os.environ.get("AGROWISE_API_KEY", ""),
                         help="backend API key (or set AGROWISE_API_KEY env var); "
                              "printed by server.py on startup")
+    parser.add_argument("--device-id", default="",
+                        help="distinguish this simulated device from others (e.g. 'SIM-Field2'); "
+                             "defaults to just 'SIM' if omitted, same as before this flag existed")
     args = parser.parse_args()
 
     if not args.api_key:
@@ -102,7 +108,7 @@ def main() -> None:
     while args.count == 0 or sent < args.count:
         packet = make_packet(args.scenario, drift_state)
         try:
-            status, data = post_packet(args.server, packet, args.api_key)
+            status, data = post_packet(args.server, packet, args.api_key, args.device_id)
             reading = data.get("reading", {})
             print(f"[SIM] #{sent + 1:03d} HTTP {status}  "
                   f"N={packet['n']:<6} P={packet['p']:<6} K={packet['k']:<6} "

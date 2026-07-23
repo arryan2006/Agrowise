@@ -51,6 +51,12 @@ const char* SERVER_URL  = "http://192.168.1.10:5000/api/readings";
 // backend) — every /api/* request is rejected with 401 without it.
 const char* API_KEY     = "PASTE_THE_BACKEND_API_KEY_HERE";
 
+// Only matters if you run more than one physical ESP32 against the same
+// backend (e.g. separate fields) — give each unit a distinct ID so their
+// readings don't get blended together. Leave as-is for a single-device
+// setup; the backend defaults to the packet's "source" if omitted anyway.
+const char* DEVICE_ID    = "ESP32-01";
+
 const unsigned long READ_INTERVAL_MS = 30000UL;   // 30 s cycle
 
 // Pins
@@ -245,7 +251,8 @@ void loop() {
                 ",\"m\":"    + String(m, 1) +
                 ",\"ph\":"   + String(ph, 2) +
                 ",\"temp\":" + String(t, 1) +
-                ",\"source\":\"ESP32\"}";
+                ",\"source\":\"ESP32\"" +
+                ",\"device_id\":\"" + String(DEVICE_ID) + "\"}";
   Serial.println("[PACKET] " + json);
 
   // -------- Send via WiFi (and Bluetooth if enabled) --------

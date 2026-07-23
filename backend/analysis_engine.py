@@ -284,7 +284,8 @@ def build_alerts(f: dict, subs: dict, cls: str, prev_cls: Optional[str]) -> list
 # Full pipeline entry point
 # ------------------------------------------------------------------
 def analyze(raw: dict, prev_filtered: Optional[dict] = None,
-            prev_cls: Optional[str] = None, source: str = "unknown") -> dict:
+            prev_cls: Optional[str] = None, source: str = "unknown",
+            device_id: str = "default") -> dict:
     """Run one packet through the entire pipeline.
 
     Returns {"ok": False, "error": ...} for invalid packets, otherwise a
@@ -310,6 +311,7 @@ def analyze(raw: dict, prev_filtered: Optional[dict] = None,
             "cls": cls,
             "moisture_status": moisture_status(filtered["m"]),
             "source": source,
+            "device_id": device_id,
         },
         "recommendations": recommend(filtered, subs, cls),
         "alerts": build_alerts(filtered, subs, cls, prev_cls),
