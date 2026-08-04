@@ -586,6 +586,16 @@ async function connect(showResult){
   saveBase(app.base);
   app.key = $('apiKeyInput').value.trim();
   saveKey(app.key);
+  // Mixed content: a page served over HTTPS cannot fetch an http:// backend.
+  // The browser kills the request before it leaves the device, so the generic
+  // "could not reach" message below would send people hunting for a WiFi or
+  // server fault that doesn't exist. Name the real cause instead.
+  if (location.protocol === 'https:' && /^http:\/\//i.test(app.base)){
+    $('setupStatus').textContent = "Blocked by the browser: this app is loaded over HTTPS, so it cannot call an http:// backend. Use your server's https:// address, or open the app itself over http:// while on the same LAN.";
+    if (showResult) toast('HTTPS page cannot call an http:// server');
+    setConn(false);
+    return;
+  }
   $('setupStatus').textContent = 'Connecting to ' + app.base + ' …';
   if (await ping()){
     $('setupStatus').textContent = 'Connected — ' + app.base;

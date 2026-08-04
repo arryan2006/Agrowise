@@ -107,10 +107,11 @@ Go to **Setup**, confirm the server URL, paste the **API key**, tap **Save & con
 
 Base URL: `http://<server>:5000`
 
-**Every `/api/*` route requires an `X-API-Key` header** (see [Security](#security) below). Static pages (`/`, `/mobile/*`) don't.
+**Every `/api/*` route requires an `X-API-Key` header** (see [Security](#security) below). Static pages (`/`, `/mobile/*`) and the `/healthz` liveness probe don't.
 
 | Method | Endpoint              | Description                                        | Rate limit |
 |--------|-----------------------|----------------------------------------------------|------------|
+| GET    | `/healthz`            | Liveness probe for health checks — **no API key**, reports no data | 120/min |
 | GET    | `/api/health`         | Server + database status                           | 120/min    |
 | POST   | `/api/readings`       | Ingest `{n,p,k,ph,temp,source,device_id}` → full analysis | 40/min |
 | GET    | `/api/readings?limit=200&device_id=` | Reading history (oldest → newest), optionally scoped to one device | 120/min |
@@ -200,11 +201,47 @@ The file is created automatically on first run. If an older v1 database (without
 
 ---
 
+## Deploying it for real
+
+Three supported targets, in increasing order of effort and durability:
+
+| | Guide | Database | Good for |
+|---|---|---|---|
+| **Render** (hosted, free tier) | [deploy/RENDER.md](deploy/RENDER.md) | **Ephemeral — wiped on every restart** | Demos, sharing a link, evaluation |
+| **Docker + nginx + Let's Encrypt** | [deploy/DEPLOY.md](deploy/DEPLOY.md) | Durable (named volume) | A real install on your own VPS |
+| **App stores** (Capacitor wrapper) | [deploy/NATIVE_WRAPPING.md](deploy/NATIVE_WRAPPING.md) | n/a — talks to one of the above | Shipping the mobile app natively |
+
+Whichever you pick, verify it afterwards:
+
+```bash
+python3 deploy/smoke_test.py https://your-deployment --api-key <your-key>
+```
+
+That checks the things which pass locally and only break once deployed: an
+unauthenticated health check, the auth gate staying shut, workers agreeing on
+the API key, and rate limits not multiplying across them. It's non-destructive
+by default and runs on every CI build.
+
+Two rules that apply to every target:
+
+- **Set `AGROWISE_API_KEY` explicitly.** The generated `backend/.api_key`
+  fallback lives on disk; anywhere that disk is ephemeral, the key silently
+  changes on each restart and unpairs every client. The server warns at boot.
+- **Point health checks at `/healthz`, never `/api/health`.** The whole `/api/`
+  prefix requires a key, so an unauthenticated probe there gets a 401 and the
+  platform concludes your healthy service is broken.
+
+---
+
 ## Troubleshooting
 
 - **Dashboard says OFFLINE · LOCAL MODE** — the backend isn't reachable, or the API key is missing/wrong. Start `python server.py`, confirm the API URL *and* API key on the **Settings** page, press **Reconnect**. (The dashboard still works standalone using its built-in engine.)
 - **401 Unauthorized / "Invalid API key"** — the `X-API-Key` header is missing or doesn't match. Copy the key `server.py` printed on startup (or `cat backend/.api_key`) into the dashboard/mobile Settings page, `simulator.py --api-key`, or the firmware's `API_KEY` constant.
 - **429 Too Many Requests** — you've hit a rate limit (see the API table above); this is intentional abuse protection. Wait a minute, or raise the limits in `server.py` if you have a legitimate high-frequency use case.
+- **A deploy keeps getting rolled back as "unhealthy"** — the platform's health check is pointed at `/api/health`, which requires an API key and answers 401. Point it at `/healthz` instead.
+- **Roughly half of all requests return 401 on a deployed instance** — `AGROWISE_API_KEY` isn't set, so each gunicorn worker generated its own key at boot. Set the variable and redeploy.
+- **The mobile app or dashboard says the backend is unreachable, but it's up** — if the page is served over HTTPS it cannot call an `http://` backend; the browser blocks it as mixed content. Both frontends now say so explicitly. Use the `https://` address.
+- **Stored readings vanished after a redeploy** — the host has an ephemeral filesystem (Render's free tier does). Attach a persistent disk and set `AGROWISE_DB_PATH`; see [deploy/RENDER.md](deploy/RENDER.md).
 - **Phone can't connect** — phone and PC must be on the same WiFi; use the PC's LAN IP, not `localhost`; allow Python through the OS firewall (the server listens on `0.0.0.0:5000`).
 - **ESP32 POST fails** — same-network check, correct `SERVER_URL` IP, and note the backend is plain HTTP on the LAN.
 - **Wrapping the mobile app as an Android APK** — the PWA can be wrapped in a WebView/TWA. Because the backend runs over LAN HTTP, add `android:usesCleartextTraffic="true"` to the `<application>` tag in `AndroidManifest.xml`, or Android will silently block the requests.

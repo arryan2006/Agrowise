@@ -1,0 +1,41 @@
+# The build context is the project root, and the Dockerfile only needs
+# backend/, web-dashboard/ and mobile-app/. Everything below is either large,
+# machine-specific, or a secret that must never reach an image layer.
+
+# Secrets and local state
+.env
+backend/.api_key
+backend/agrowise.db
+
+# Native wrapping layer — packaged for app stores, never part of the server
+android/
+ios/
+node_modules/
+package.json
+package-lock.json
+capacitor.config.json
+
+# VCS, CI and docs
+.git/
+.github/
+*.md
+backend/*.md
+deploy/
+firmware/
+
+# Python and test junk
+__pycache__/
+*.pyc
+backend/.venv/
+backend/.pytest_cache/
+backend/tests/
+.pytest_cache/
+
+# Deployment descriptors for other targets
+Dockerfile
+docker-compose.yml
+render.yaml
+Procfile
+
+.DS_Store
+dist/

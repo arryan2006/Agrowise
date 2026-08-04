@@ -31,6 +31,7 @@
 
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
@@ -43,9 +44,22 @@
 const char* WIFI_SSID   = "YOUR_WIFI_NAME";
 const char* WIFI_PASS   = "YOUR_WIFI_PASSWORD";
 
-// PC/laptop running server.py — find its IP with `ipconfig` (Windows)
-// or `ifconfig` (Linux/Mac). Keep the port and path as-is.
+// Where to POST readings. Two supported shapes:
+//   LAN     http://192.168.1.10:5000/api/readings   — PC/laptop running
+//           server.py; find its IP with `ipconfig` (Windows) or `ifconfig`.
+//   Hosted  https://your-app.onrender.com/api/readings — a deployed backend.
+// An https:// URL automatically switches the POST onto a TLS client below;
+// a hosted backend will NOT accept plain http:// (it 301-redirects, which
+// HTTPClient does not follow).
 const char* SERVER_URL  = "http://192.168.1.10:5000/api/readings";
+
+// Only used when SERVER_URL is https://. Leave empty to encrypt without
+// verifying the server's certificate (setInsecure) — fine for a prototype,
+// but anything able to intercept the WiFi can then impersonate the backend.
+// To verify properly, paste the PEM root CA of your host's certificate here,
+// e.g. ISRG Root X1 for Let's Encrypt / Render:
+//   const char* TLS_ROOT_CA = "-----BEGIN CERTIFICATE-----\n" ... ;
+const char* TLS_ROOT_CA = "";
 
 // server.py prints this on startup (or set AGROWISE_API_KEY on the
 // backend) — every /api/* request is rejected with 401 without it.
@@ -180,11 +194,33 @@ bool sendPacket(const String &json) {
   if (WiFi.status() != WL_CONNECTED) connectWiFi();
   if (WiFi.status() != WL_CONNECTED) return false;
 
+  const bool useTLS = String(SERVER_URL).startsWith("https://");
+
   HTTPClient http;
-  http.begin(SERVER_URL);
+  // A hosted backend (Render, nginx + Let's Encrypt) is HTTPS-only and answers
+  // plain HTTP with a 301 that HTTPClient does not follow, so an https:// URL
+  // needs a TLS-capable client rather than the bare begin(url) overload.
+  WiFiClientSecure secureClient;
+  if (useTLS) {
+    if (TLS_ROOT_CA[0] != '\0') {
+      secureClient.setCACert(TLS_ROOT_CA);
+    } else {
+      // No pinned root: encrypted, but the server's identity is unverified, so
+      // anything that can intercept the WiFi could impersonate the backend.
+      // Fine for a LAN prototype; paste a real root CA above before trusting
+      // this over the open internet.
+      secureClient.setInsecure();
+    }
+    // TLS handshakes on an ESP32 routinely need longer than a plain POST, and
+    // a free-tier host that has spun down adds a cold start on top.
+    secureClient.setTimeout(20000);
+    http.begin(secureClient, SERVER_URL);
+  } else {
+    http.begin(SERVER_URL);
+  }
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", API_KEY);
-  http.setTimeout(5000);
+  http.setTimeout(useTLS ? 20000 : 5000);
   int code = http.POST(json);
   if (code > 0) {
     Serial.printf("[HTTP] POST -> %d\n", code);

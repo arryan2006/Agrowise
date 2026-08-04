@@ -1621,6 +1621,16 @@ async function checkBackend(showToast){
   API.base = ($('apiBase').value.trim() || API.detectBase()).replace(/\/$/,'');
   $('apiBase').value = API.base;
   API.key = $('apiKey').value.trim();
+  // Mixed content: an HTTPS page cannot fetch an http:// backend — the browser
+  // blocks it before it leaves, and "Backend unreachable" would point the blame
+  // at the server instead of at the scheme mismatch.
+  if (location.protocol === 'https:' && /^http:\/\//i.test(API.base)){
+    API.online = false; API.authError = false;
+    refreshConnUI();
+    if (showToast) toast("Blocked: an HTTPS page can't call an http:// backend — use the https:// address");
+    persist();
+    return false;
+  }
   const was = API.online;
   await API.ping();
   refreshConnUI();

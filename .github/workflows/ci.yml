@@ -17,7 +17,9 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          # Same source of truth Render uses, so CI can't drift from the
+          # deployed interpreter.
+          python-version-file: .python-version
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
@@ -27,6 +29,53 @@ jobs:
 
       - name: Run pytest suite
         run: python -m pytest -v
+
+  deploy-smoke:
+    # Boots the backend through the deployment's own start command and checks
+    # the failure modes that only exist once it is deployed: a platform health
+    # check called with no credentials, the auth gate staying shut, workers
+    # agreeing on the API key, and rate limits not multiplying across them.
+    # The unit suite passed clean while every one of these was broken in
+    # production, which is exactly why this job exists.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt pyyaml
+
+      - name: Boot the backend with render.yaml's own start command
+        env:
+          AGROWISE_API_KEY: ci-smoke-test-key
+          PORT: "8000"
+        run: |
+          # Read the command out of render.yaml rather than duplicating it, so
+          # this job cannot silently drift from what actually gets deployed.
+          START=$(python -c "import yaml; print(yaml.safe_load(open('render.yaml'))['services'][0]['startCommand'].strip())")
+          HEALTH=$(python -c "import yaml; print(yaml.safe_load(open('render.yaml'))['services'][0]['healthCheckPath'])")
+          echo "start command : $START"
+          echo "health check  : $HEALTH"
+          eval "$START" > /tmp/backend.log 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -sf "http://127.0.0.1:8000$HEALTH" > /dev/null && break
+            sleep 1
+          done
+          # Fail loudly here rather than letting the smoke test report a
+          # confusing pile of connection errors.
+          curl -sf "http://127.0.0.1:8000$HEALTH" > /dev/null || {
+            echo "::error::backend never became healthy at $HEALTH"; cat /tmp/backend.log; exit 1;
+          }
+
+      - name: Run deployment smoke test
+        run: python deploy/smoke_test.py http://127.0.0.1:8000 --api-key ci-smoke-test-key --allow-destructive
+
+      - name: Backend log
+        if: always()
+        run: cat /tmp/backend.log
 
   frontend-syntax-check:
     runs-on: ubuntu-latest

@@ -19,6 +19,7 @@ The ESP32 firmware POSTs sensor packets to:
 
 API reference
 -------------
+GET    /healthz                           unauthenticated liveness probe
 GET    /api/health                        server + database status
 POST   /api/readings                      ingest a raw packet -> full analysis
 GET    /api/readings?limit=200            reading history (oldest -> newest)
@@ -76,16 +77,30 @@ def _load_or_create_api_key() -> str:
         return env_key
     if API_KEY_FILE.exists():
         return API_KEY_FILE.read_text().strip()
+    # Atomic create-or-lose. Under gunicorn every worker boots this module
+    # independently, so with no file present they all reach this line at once.
+    # O_EXCL means exactly one worker wins the create; the losers re-read the
+    # winner's key instead of each keeping its own self-generated one — which
+    # otherwise made roughly half of all authenticated requests 401 at random,
+    # depending on which worker happened to serve them.
     key = secrets.token_urlsafe(32)
-    API_KEY_FILE.write_text(key)
     try:
-        API_KEY_FILE.chmod(0o600)
-    except OSError:
-        pass
+        fd = os.open(API_KEY_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return API_KEY_FILE.read_text().strip()
+    with os.fdopen(fd, "w") as handle:
+        handle.write(key)
     return key
 
 
 API_KEY = _load_or_create_api_key()
+if not os.environ.get("AGROWISE_API_KEY"):
+    logger.warning(
+        "AGROWISE_API_KEY is not set — falling back to the generated key in %s. "
+        "On a host with an ephemeral filesystem (Render, plain containers) that file "
+        "is wiped on every restart, so the key silently changes and every client has "
+        "to be re-paired. Set AGROWISE_API_KEY in production.", API_KEY_FILE,
+    )
 # Cross-origin access is denied by default (dashboard/mobile app are served
 # by this same process, so they never need CORS). Only set this if you open
 # the frontend from a different origin against a remote backend.
@@ -176,6 +191,23 @@ def serve_mobile_index():
 @app.get("/mobile/<path:filename>")
 def serve_mobile_assets(filename: str):
     return send_from_directory(MOBILE_DIR, filename)
+
+
+# ==================================================================
+# Liveness probe
+# ==================================================================
+@app.get("/healthz")
+def healthz():
+    """Unauthenticated liveness probe for platform health checks (Render's
+    healthCheckPath, Docker HEALTHCHECK, load balancers).
+
+    Deliberately sits *outside* the /api/ prefix: everything under /api/
+    requires X-API-Key, so a health check pointed at /api/health gets a 401,
+    which every platform reads as "unhealthy" — Render cancels the deploy and
+    rolls back, and restarts running instances. This returns nothing about
+    stored data; /api/health (keyed) remains the endpoint that reports the
+    database summary."""
+    return jsonify({"ok": True, "service": "agrowise-backend"})
 
 
 # ==================================================================

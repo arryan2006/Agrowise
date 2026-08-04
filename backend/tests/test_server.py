@@ -42,6 +42,25 @@ def test_options_preflight_bypasses_auth(client):
     assert r.status_code != 401
 
 
+# ---------------------------------------------------------------- liveness probe
+def test_healthz_needs_no_api_key(client):
+    """Platform health checks (Render's healthCheckPath, Docker HEALTHCHECK)
+    send no API key. A 4xx here marks the deploy unhealthy and gets it rolled
+    back, so /healthz must stay outside the /api/ auth gate."""
+    r = client.get("/healthz")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["ok"] is True
+    assert body["service"] == "agrowise-backend"
+
+
+def test_healthz_leaks_no_stored_data(client):
+    """/api/health reports row counts and average scores; the unauthenticated
+    probe must not."""
+    body = client.get("/healthz").get_json()
+    assert "summary" not in body
+
+
 # ---------------------------------------------------------------- security headers
 def test_security_headers_present(client, auth_headers):
     r = client.get("/api/health", headers=auth_headers)

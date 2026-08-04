@@ -1,0 +1,54 @@
+# Render Blueprint — see deploy/RENDER.md for the full walkthrough and for the
+# two limitations this file cannot fix on its own (ephemeral database, ESP32
+# over HTTPS).
+#
+# Python version is NOT set here: Render's Blueprint spec has no pythonVersion
+# field (it silently does nothing, or fails validation). The version comes from
+# the .python-version file in the repo root instead.
+services:
+  - type: web
+    name: agrowise-backend
+    runtime: python
+    buildCommand: |
+      pip install --upgrade pip
+      pip install -r backend/requirements.txt
+    # --workers 1 is deliberate, not a resource compromise:
+    #   * flask-limiter's default in-memory store is per-process, so N workers
+    #     enforce N separate quotas — measured 8 successful DELETEs against the
+    #     documented 5/min limit with 2 workers.
+    #   * the per-install .api_key fallback is generated per-process at boot.
+    # Both are fixed properly by setting AGROWISE_API_KEY (below) and
+    # AGROWISE_RATELIMIT_STORAGE=redis://... — add those and workers can go up.
+    startCommand: gunicorn --chdir backend server:app --bind 0.0.0.0:$PORT --workers 1 --timeout 60
+    # /healthz, not /api/health — everything under /api/ requires X-API-Key and
+    # would answer the health check with 401, which Render treats as unhealthy.
+    healthCheckPath: /healthz
+    plan: free
+    envVars:
+      - key: AGROWISE_BEHIND_PROXY
+        value: "true"
+      # Required. Set a real value in the Render dashboard before the first
+      # deploy — generate one with:
+      #   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+      # Left unset, the backend falls back to a key generated on the container's
+      # ephemeral disk, which changes on every restart and unpairs every client.
+      - key: AGROWISE_API_KEY
+        sync: false
+      # Only the Capacitor native builds need this: they run from
+      # capacitor://localhost (iOS) / https://localhost (Android) and call this
+      # backend cross-origin. The browser dashboard and PWA are served by this
+      # same service, so they are same-origin and need no CORS. Drop this line
+      # if you are not shipping the native wrapper.
+      - key: AGROWISE_ALLOWED_ORIGINS
+        value: capacitor://localhost,https://localhost
+      # Uncomment together with the disk block below on a paid plan.
+      # - key: AGROWISE_DB_PATH
+      #   value: /data/agrowise.db
+
+    # Free instances have an ephemeral filesystem and cannot attach a disk, so
+    # agrowise.db is wiped on every deploy, restart and spin-down. On a paid
+    # plan, uncomment this (plus AGROWISE_DB_PATH above) to make it durable:
+    # disk:
+    #   name: agrowise-data
+    #   mountPath: /data
+    #   sizeGB: 1
